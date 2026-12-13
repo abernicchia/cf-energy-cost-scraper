@@ -1,4 +1,4 @@
-import { getLatestEntryDate, insertCostEntries } from "./db.ts";
+import { getLatestEntryDate, insertCostEntries, recordScraperRun } from "./db.ts";
 import { sendPriceAlertEmail } from "./email.ts";
 import { extractTablesFromResponse } from "./scraper.ts";
 import type {
@@ -162,6 +162,17 @@ export default {
 		env: WorkerEnv,
 		_ctx: ExecutionContext,
 	): Promise<void> {
-		await runScraper(env);
+		try {
+			await runScraper(env);
+			await recordScraperRun(env.DB, "OK");
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			try {
+				await recordScraperRun(env.DB, "ERROR", message);
+			} catch (dbErr) {
+				console.error("[scheduled] failed to record scraper run error:", dbErr);
+			}
+			throw err;
+		}
 	},
 } satisfies ExportedHandler<WorkerEnv>;

@@ -1,5 +1,7 @@
 export type EnergyCostType = "pun" | "psv";
 
+export type ScraperRunStatus = "OK" | "ERROR";
+
 export interface EnergyCostEntry {
 	/** ISO-8601 date string in YYYY-MM-01 format, e.g. "2026-11-01" */
 	date: string;
