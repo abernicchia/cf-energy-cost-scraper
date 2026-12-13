@@ -1,6 +1,6 @@
 # cf-energy-cost-scraper
 
-A Cloudflare Worker that scrapes energy (PUN) and gas (PSV) prices tables from a reference website, stores new monthly entries in Cloudflare D1, and sends an email alert via Cloudflare Email Sending when the latest cost drops below a configured reference threshold.
+A Cloudflare Worker that scrapes energy (PUN) and gas (PSV) prices tables from a reference website, stores new monthly entries in Cloudflare D1, and sends an email alert via Cloudflare Email Sending when the latest cost drops below a configured reference threshold. Each scheduled run's outcome (`OK` or `ERROR`) is also stored in D1 so you can check run history; see [Run History](#run-history).
 
 ## Prerequisites
 
@@ -14,7 +14,7 @@ A Cloudflare Worker that scrapes energy (PUN) and gas (PSV) prices tables from a
 # Install dependencies
 npm install
 
-# Apply D1 migrations locally or remotely
+# Apply pending D1 migrations (in migrations/) locally or remotely
 npm run db:migrate:local
 npm run db:migrate:remote
 
@@ -47,6 +47,37 @@ Bindings, cron triggers, and environment variables are defined in `cloudflare.co
 
 ---
 
+## Run History
+
+Every scheduled run is recorded in the `scraper_runs` D1 table (created by `migrations/0002_scraper_runs.sql`). This lets you see when the Worker last ran and whether it succeeded, even after Cloudflare observability logs have expired.
+
+| Column | Description |
+| --- | --- |
+| `id` | Auto-incrementing primary key |
+| `ran_at` | UTC timestamp of the run (ISO-8601) |
+| `status` | `OK` if the run completed, `ERROR` if it failed |
+| `error_message` | Error message for failed runs, `NULL` otherwise |
+
+- Only the last 20 runs are kept. Older rows are deleted each time a new run is recorded.
+- Only scheduled runs are recorded. Manual runs through the `/run` endpoint (Mode 2) are not written to the table.
+- Failed runs are still rethrown after being recorded, so Cloudflare marks the execution as failed.
+
+Apply the migration before the first deploy that includes it:
+
+```bash
+npm run db:migrate:remote
+```
+
+Check the run history (replace `<database-id>` with your D1 database ID):
+
+```bash
+npx cf d1 query <database-id> --sql "SELECT ran_at, status, error_message FROM scraper_runs ORDER BY id DESC"
+```
+
+Add `--local` to query the local D1 database used by `npm run dev`.
+
+---
+
 ## Switching Between Scheduler-Only Mode and HTTP Endpoints
 
 By default, this Worker runs **only via its Cron Trigger** and does not expose any public HTTP endpoints. You can switch between scheduler-only mode and exposing diagnostic/manual HTTP endpoints (`/health`, `/run`, `/test-email`) as described below.
@@ -67,7 +98,7 @@ In this mode, the Worker cannot be invoked over HTTP in production and only exec
    	},
    });
    ```
-2. **`src/index.ts`**: Export only the `scheduled` handler:
+2. **`src/index.ts`**: Export only the `scheduled` handler. It records each run in `scraper_runs` (see [Run History](#run-history)):
    ```ts
    export default {
    	async scheduled(
@@ -75,7 +106,18 @@ In this mode, the Worker cannot be invoked over HTTP in production and only exec
    		env: WorkerEnv,
    		_ctx: ExecutionContext,
    	): Promise<void> {
-   		await runScraper(env);
+   		try {
+   			await runScraper(env);
+   			await recordScraperRun(env.DB, "OK");
+   		} catch (err) {
+   			const message = err instanceof Error ? err.message : String(err);
+   			try {
+   				await recordScraperRun(env.DB, "ERROR", message);
+   			} catch (dbErr) {
+   				console.error("[scheduled] failed to record scraper run error:", dbErr);
+   			}
+   			throw err;
+   		}
    	},
    } satisfies ExportedHandler<WorkerEnv>;
    ```
@@ -148,7 +190,18 @@ export default {
 		env: WorkerEnv,
 		_ctx: ExecutionContext,
 	): Promise<void> {
-		await runScraper(env);
+		try {
+			await runScraper(env);
+			await recordScraperRun(env.DB, "OK");
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			try {
+				await recordScraperRun(env.DB, "ERROR", message);
+			} catch (dbErr) {
+				console.error("[scheduled] failed to record scraper run error:", dbErr);
+			}
+			throw err;
+		}
 	},
 } satisfies ExportedHandler<WorkerEnv>;
 ```
