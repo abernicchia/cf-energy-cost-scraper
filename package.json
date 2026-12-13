@@ -1,0 +1,27 @@
+{
+	"name": "cf-energy-cost-scraper",
+	"version": "1.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "cf dev",
+		"build": "cf build",
+		"deploy": "cf deploy",
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run",
+		"db:migrate:local": "cf d1 migrations apply 39df6da8-4f2e-4c5e-82c2-c3399744c771 --local",
+		"db:migrate:remote": "cf d1 migrations apply 39df6da8-4f2e-4c5e-82c2-c3399744c771"
+	},
+	"devDependencies": {
+		"@cloudflare/vite-plugin": "latest",
+		"@cloudflare/workers-types": "latest",
+		"cf": "^1.1.0",
+		"typescript": "^5.9.0",
+		"vite": "latest",
+		"vitest": "^4.1.0"
+	},
+	"allowScripts": {
+		"workerd@1.20261208.1": true,
+		"fsevents@2.3.3": true
+	}
+}
